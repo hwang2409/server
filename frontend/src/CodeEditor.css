@@ -1,0 +1,125 @@
+.code-editor {
+  display: flex;
+  flex-direction: column;
+  background: #282c34;
+  border: 1px solid #2a2a2a;
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.code-editor-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0.5rem 1rem;
+  background: #21252b;
+  border-bottom: 1px solid #2a2a2a;
+}
+
+.code-editor-filename {
+  color: #abb2bf;
+  font-size: 0.8rem;
+  font-weight: 500;
+  font-family: "SF Mono", "Fira Code", Monaco, Consolas, monospace;
+}
+
+.code-editor-header-right {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.code-editor-info {
+  color: #5c6370;
+  font-size: 0.75rem;
+}
+
+.vim-toggle {
+  padding: 0.15rem 0.45rem;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: #5c6370;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 0.65rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  transition: all 0.2s ease;
+  font-family: "SF Mono", "Fira Code", Monaco, monospace;
+}
+
+.vim-toggle:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #abb2bf;
+}
+
+.vim-toggle.vim-active {
+  background: rgba(80, 208, 128, 0.12);
+  border-color: rgba(80, 208, 128, 0.2);
+  color: #60c080;
+}
+
+.code-editor-body {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* CodeMirror customizations */
+.code-editor-body .cm-editor {
+  height: 100%;
+}
+
+.code-editor-body .cm-editor.cm-focused {
+  outline: none;
+}
+
+.code-editor-body .cm-scroller {
+  overflow: auto;
+  font-family: "SF Mono", Monaco, Consolas, monospace;
+  font-size: 0.8rem;
+  line-height: 1.5;
+}
+
+.code-editor-body .cm-content {
+  font-family: "SF Mono", Monaco, Consolas, monospace;
+}
+
+.code-editor-body .cm-gutters {
+  background: #21252b;
+  border-right: 1px solid #2a2a2a;
+  font-family: "SF Mono", Monaco, Consolas, monospace;
+}
+
+.code-editor-body .cm-activeLineGutter {
+  background: #2c313a;
+}
+
+.code-editor-body .cm-activeLine {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+/* Scrollbar styling */
+.code-editor-body .cm-scroller::-webkit-scrollbar {
+  width: 12px;
+  height: 12px;
+}
+
+.code-editor-body .cm-scroller::-webkit-scrollbar-track {
+  background: #1a1d23;
+  border-radius: 0;
+}
+
+.code-editor-body .cm-scroller::-webkit-scrollbar-thumb {
+  background: #3a3f4b;
+  border-radius: 6px;
+  border: 3px solid #1a1d23;
+}
+
+.code-editor-body .cm-scroller::-webkit-scrollbar-thumb:hover {
+  background: #4a505e;
+}
+
+.code-editor-body .cm-scroller::-webkit-scrollbar-corner {
+  background: #1a1d23;
+}
