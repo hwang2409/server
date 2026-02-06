@@ -35,9 +35,7 @@ function loadMessages(): Message[] {
 function saveMessages(messages: Message[]) {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(messages));
-  } catch {
-    // quota exceeded — silently ignore
-  }
+  } catch {}
 }
 
 interface ChatDrawerProps {
@@ -49,39 +47,40 @@ export function ChatDrawer({ onScriptsChanged }: ChatDrawerProps) {
   const [messages, setMessages] = useState<Message[]>(loadMessages);
   const [input, setInput] = useState("");
   const [streaming, setStreaming] = useState(false);
-  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const bottomRef = useRef<HTMLDivElement>(null);
   const abortRef = useRef<AbortController | null>(null);
   const hadMutatingToolRef = useRef(false);
 
-  const scrollToBottom = useCallback(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  const scroll = useCallback(() => {
+    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, []);
 
-  useEffect(() => {
-    scrollToBottom();
-  }, [messages, scrollToBottom]);
+  useEffect(scroll, [messages, scroll]);
 
-  // Persist messages on change (skip empty/streaming placeholder)
   useEffect(() => {
     const toSave = messages.filter((m) => m.content || m.toolCalls?.length);
     saveMessages(toSave);
   }, [messages]);
 
-  const sendMessage = async () => {
+  // Escape to close
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && open) setOpen(false);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [open]);
+
+  const send = async () => {
     const text = input.trim();
     if (!text || streaming) return;
 
-    const userMessage: Message = { role: "user", content: text };
-    const allMessages = [...messages, userMessage];
-    setMessages(allMessages);
+    const userMsg: Message = { role: "user", content: text };
+    const all = [...messages, userMsg];
+    setMessages(all);
     setInput("");
     setStreaming(true);
     hadMutatingToolRef.current = false;
-
-    const apiMessages = allMessages.map((m) => ({
-      role: m.role,
-      content: m.content,
-    }));
 
     const controller = new AbortController();
     abortRef.current = controller;
@@ -93,87 +92,62 @@ export function ChatDrawer({ onScriptsChanged }: ChatDrawerProps) {
           "Content-Type": "application/json",
           Authorization: `Bearer ${getAuthToken()}`,
         },
-        body: JSON.stringify({ messages: apiMessages }),
+        body: JSON.stringify({
+          messages: all.map((m) => ({ role: m.role, content: m.content })),
+        }),
         signal: controller.signal,
       });
 
       if (!res.ok) {
-        const err = await res.json().catch(() => ({ detail: "Chat request failed" }));
-        setMessages((prev) => [
-          ...prev,
-          { role: "assistant", content: `Error: ${err.detail || res.statusText}` },
-        ]);
+        const err = await res.json().catch(() => ({ detail: "Request failed" }));
+        setMessages((p) => [...p, { role: "assistant", content: err.detail || res.statusText }]);
         setStreaming(false);
         return;
       }
 
       const reader = res.body!.getReader();
       const decoder = new TextDecoder();
-      let buffer = "";
-      let assistantText = "";
-      let toolCalls: ToolCall[] = [];
+      let buf = "";
+      let text = "";
+      let tools: ToolCall[] = [];
 
-      setMessages((prev) => [
-        ...prev,
-        { role: "assistant", content: "", toolCalls: [] },
-      ]);
+      setMessages((p) => [...p, { role: "assistant", content: "", toolCalls: [] }]);
 
-      const updateAssistant = (text: string, tools: ToolCall[]) => {
-        setMessages((prev) => {
-          const updated = [...prev];
-          const last = updated[updated.length - 1];
-          if (last.role === "assistant") {
-            updated[updated.length - 1] = {
-              ...last,
-              content: text,
-              toolCalls: [...tools],
-            };
-          }
-          return updated;
+      const update = () => {
+        setMessages((p) => {
+          const u = [...p];
+          u[u.length - 1] = { ...u[u.length - 1], content: text, toolCalls: [...tools] };
+          return u;
         });
       };
 
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
-
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split("\n");
-        buffer = lines.pop() || "";
+        buf += decoder.decode(value, { stream: true });
+        const lines = buf.split("\n");
+        buf = lines.pop() || "";
 
         for (const line of lines) {
-          if (line.startsWith("event: ")) continue;
-          if (line.startsWith("data: ")) {
-            const dataStr = line.slice(6);
-            try {
-              const data = JSON.parse(dataStr);
-
-              if ("text" in data) {
-                assistantText += data.text;
-                updateAssistant(assistantText, toolCalls);
-              } else if ("tool" in data && "id" in data && !("result" in data)) {
-                toolCalls.push({ id: data.id, tool: data.tool, status: "running" });
-                updateAssistant(assistantText, toolCalls);
-              } else if ("result" in data && "id" in data) {
-                const tc = toolCalls.find((t) => t.id === data.id);
-                if (tc) tc.status = "done";
-                if (MUTATING_TOOLS.has(data.tool)) hadMutatingToolRef.current = true;
-                updateAssistant(assistantText, toolCalls);
-              }
-            } catch {
-              // skip
+          if (!line.startsWith("data: ")) continue;
+          try {
+            const d = JSON.parse(line.slice(6));
+            if ("text" in d) { text += d.text; update(); }
+            else if ("tool" in d && !("result" in d)) { tools.push({ id: d.id, tool: d.tool, status: "running" }); update(); }
+            else if ("result" in d) {
+              const tc = tools.find((t) => t.id === d.id);
+              if (tc) tc.status = "done";
+              if (MUTATING_TOOLS.has(d.tool)) hadMutatingToolRef.current = true;
+              update();
             }
-          }
+          } catch {}
         }
       }
     } catch (e: unknown) {
       if (e instanceof DOMException && e.name === "AbortError") return;
-      setMessages((prev) => [
-        ...prev.filter((m) => m.content !== "" || m.toolCalls?.length),
-        {
-          role: "assistant",
-          content: `Error: ${e instanceof Error ? e.message : "Connection failed"}`,
-        },
+      setMessages((p) => [
+        ...p.filter((m) => m.content || m.toolCalls?.length),
+        { role: "assistant", content: e instanceof Error ? e.message : "Connection failed" },
       ]);
     } finally {
       setStreaming(false);
@@ -182,91 +156,63 @@ export function ChatDrawer({ onScriptsChanged }: ChatDrawerProps) {
     }
   };
 
-  const stopStreaming = () => {
-    abortRef.current?.abort();
+  const onKey = (e: React.KeyboardEvent) => {
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); }
   };
 
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      sendMessage();
-    }
-  };
-
-  const clearChat = () => {
+  const clear = () => {
     if (streaming) abortRef.current?.abort();
     setMessages([]);
     setInput("");
   };
 
+  const last = messages[messages.length - 1];
+  const thinking = streaming && last?.role === "assistant" && !last.content && !last.toolCalls?.length;
+
   return (
     <>
-      <button
-        className={`chat-fab ${open ? "chat-fab-hidden" : ""}`}
-        onClick={() => setOpen(true)}
-        title="Chat"
-      >
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-          <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-        </svg>
-      </button>
+      {!open && (
+        <button className="chat-fab" onClick={() => setOpen(true)}>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
+            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+          </svg>
+        </button>
+      )}
 
-      <div className={`chat-drawer ${open ? "chat-drawer-open" : ""}`}>
-        <div className="chat-header">
-          <span className="chat-title">chat</span>
-          <div className="chat-header-actions">
-            {messages.length > 0 && (
-              <button className="chat-header-btn" onClick={clearChat}>clear</button>
-            )}
-            <button className="chat-header-btn" onClick={() => setOpen(false)}>close</button>
-          </div>
+      <div className={`chat-drawer ${open ? "open" : ""}`}>
+        <div className="chat-bar">
+          {messages.length > 0 && <button className="chat-btn" onClick={clear}>clear</button>}
+          <button className="chat-btn" onClick={() => setOpen(false)}>esc</button>
         </div>
 
-        <div className="chat-messages">
-          {messages.length === 0 && (
-            <div className="chat-empty">ask about scripts</div>
-          )}
+        <div className="chat-scroll">
+          {messages.length === 0 && <div className="chat-nil" />}
 
-          {messages.map((msg, i) => (
-            <div key={i} className={`chat-msg chat-msg-${msg.role}`}>
-              {msg.content && (
-                msg.role === "assistant"
-                  ? <div className="chat-md"><Markdown>{msg.content}</Markdown></div>
-                  : <span className="chat-text">{msg.content}</span>
+          {messages.map((m, i) => (
+            <div key={i} className={`chat-row ${m.role}`}>
+              {m.content && (
+                m.role === "assistant"
+                  ? <div className="md"><Markdown>{m.content}</Markdown></div>
+                  : <span className="usr">{m.content}</span>
               )}
-              {msg.toolCalls && msg.toolCalls.length > 0 && (
-                <div className="chat-tools">
-                  {msg.toolCalls.map((tc) => (
-                    <span key={tc.id} className="chat-tool">
-                      <span className={`chat-dot chat-dot-${tc.status}`} />
-                      {tc.tool}
-                    </span>
-                  ))}
-                </div>
-              )}
+              {m.toolCalls?.map((tc) => (
+                <span key={tc.id} className="tool">
+                  <span className={`dot ${tc.status}`} />
+                  {tc.tool}
+                </span>
+              ))}
             </div>
           ))}
-          {streaming && messages[messages.length - 1]?.content === "" && !messages[messages.length - 1]?.toolCalls?.length && (
-            <div className="chat-msg chat-msg-assistant">
-              <span className="chat-thinking" />
-            </div>
-          )}
-          <div ref={messagesEndRef} />
+
+          {thinking && <div className="chat-row assistant"><span className="dot running" /></div>}
+          <div ref={bottomRef} />
         </div>
 
-        <div className="chat-input-area">
-          {streaming ? (
-            <button className="chat-stop-btn" onClick={stopStreaming}>stop</button>
-          ) : (
-            <textarea
-              className="chat-input"
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={handleKeyDown}
-              placeholder="message"
-              rows={1}
-            />
-          )}
+        <div className="chat-foot">
+          {streaming
+            ? <button className="chat-btn stop" onClick={() => abortRef.current?.abort()}>stop</button>
+            : <textarea className="chat-in" value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={onKey} placeholder="" rows={1} />
+          }
         </div>
       </div>
     </>

@@ -31,6 +31,7 @@ import {
   updateAPIKeys,
 } from "./api";
 import { ChatDrawer } from "./ChatDrawer";
+import { useToast, Toasts } from "./Toast";
 import "./App.css";
 
 function App() {
@@ -39,8 +40,8 @@ function App() {
   const [services, setServices] = useState<ServiceInfo[]>([]);
   const [scripts, setScripts] = useState<ScriptInfo[]>([]);
   const [dockerAvailable, setDockerAvailable] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const { toasts, toast, dismiss } = useToast();
   const [actionInProgress, setActionInProgress] = useState<string | null>(null);
   const [expandedScripts, setExpandedScripts] = useState<Set<string>>(new Set());
 
@@ -79,7 +80,6 @@ function App() {
 
   const refresh = async () => {
     try {
-      setError(null);
       const [healthData, modelsData, servicesData, dockerData, scriptsData] = await Promise.all([
         fetchHealth(),
         fetchModels(),
@@ -92,8 +92,8 @@ function App() {
       setServices(servicesData);
       setDockerAvailable(dockerData.docker_available);
       setScripts(scriptsData);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Connection failed");
+    } catch {
+      // silent — avoid spamming toasts on polling failures
     } finally {
       setLoading(false);
     }
@@ -145,33 +145,35 @@ function App() {
   const handleLoad = async (name: string) => {
     try {
       await loadModel(name);
+      toast(`Model ${name} loaded`, "success");
       refresh();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to load model");
+      toast(e instanceof Error ? e.message : "Failed to load model", "error");
     }
   };
 
   const handleUnload = async (name: string) => {
     try {
       await unloadModel(name);
+      toast(`Model ${name} unloaded`, "success");
       refresh();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to unload model");
+      toast(e instanceof Error ? e.message : "Failed to unload model", "error");
     }
   };
 
   const handleServiceAction = async (name: string, action: "start" | "stop") => {
     setActionInProgress(name);
-    setError(null);
     try {
       if (action === "start") {
         await startService(name);
       } else {
         await stopService(name);
       }
+      toast(`Service ${name} ${action === "start" ? "started" : "stopped"}`, "success");
       await refresh();
     } catch (e) {
-      setError(e instanceof Error ? e.message : `Failed to ${action} service`);
+      toast(e instanceof Error ? e.message : `Failed to ${action} service`, "error");
     } finally {
       setActionInProgress(null);
     }
@@ -199,9 +201,10 @@ function App() {
       });
       setShowCreateService(false);
       setNewService({ name: "", description: "", image: "", ports: "", gpu: false, url: "" });
+      toast(`Service ${newService.name} created`, "success");
       refresh();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to create service");
+      toast(e instanceof Error ? e.message : "Failed to create service", "error");
     }
   };
 
@@ -209,18 +212,20 @@ function App() {
     if (!confirm(`Delete service "${name}"?`)) return;
     try {
       await deleteService(name);
+      toast(`Service ${name} deleted`, "success");
       refresh();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to delete service");
+      toast(e instanceof Error ? e.message : "Failed to delete service", "error");
     }
   };
 
   const handleReloadScripts = async () => {
     try {
       await reloadScripts();
+      toast("Scripts reloaded", "success");
       await refresh();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to reload scripts");
+      toast(e instanceof Error ? e.message : "Failed to reload scripts", "error");
     }
   };
 
@@ -229,10 +234,11 @@ function App() {
     try {
       await createScript(newScript.name, newScript.content);
       setShowCreateScript(false);
+      toast(`Script ${newScript.name} created`, "success");
       setNewScript({ name: "", content: "" });
       refresh();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to create script");
+      toast(e instanceof Error ? e.message : "Failed to create script", "error");
     }
   };
 
@@ -242,7 +248,7 @@ function App() {
       setEditScriptContent(content);
       setShowEditScript(name);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to load script");
+      toast(e instanceof Error ? e.message : "Failed to load script", "error");
     }
   };
 
@@ -250,10 +256,11 @@ function App() {
     if (!showEditScript) return;
     try {
       await updateScript(showEditScript, editScriptContent);
+      toast(`Script ${showEditScript} saved`, "success");
       setShowEditScript(null);
       refresh();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to save script");
+      toast(e instanceof Error ? e.message : "Failed to save script", "error");
     }
   };
 
@@ -261,9 +268,10 @@ function App() {
     if (!confirm(`Delete script "${name}.py"?`)) return;
     try {
       await deleteScript(name);
+      toast(`Script ${name} deleted`, "success");
       refresh();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to delete script");
+      toast(e instanceof Error ? e.message : "Failed to delete script", "error");
     }
   };
 
@@ -289,17 +297,19 @@ function App() {
       }
       setShowAPIKeys(false);
       setApiKeyValues({});
+      toast("API keys saved", "success");
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to save API keys");
+      toast(e instanceof Error ? e.message : "Failed to save API keys", "error");
     }
   };
 
   const handleClearAPIKey = async (keyId: string) => {
     try {
       await updateAPIKeys({ [keyId]: "" });
+      toast("API key cleared", "success");
       loadAPIKeys();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to clear API key");
+      toast(e instanceof Error ? e.message : "Failed to clear API key", "error");
     }
   };
 
@@ -405,8 +415,6 @@ print(result)
           <button onClick={refresh} className="refresh-btn">Refresh</button>
         </div>
       </header>
-
-      {error && <div className="error">{error}</div>}
 
       {/* Login Modal */}
       {showLogin && (
@@ -604,33 +612,18 @@ def hello(name: str) -> str:
         </div>
       )}
 
-      <section className="status-section">
-        <h2>Server Status</h2>
+      <div className="status-bar">
         {loading ? (
-          <p>Connecting...</p>
+          <span className="status-item"><span className="status-dot offline" />connecting</span>
         ) : health ? (
-          <div className="status-row">
-            <div className="status-card">
-              <div className="status-indicator online" />
-              <div>
-                <p><strong>Status:</strong> {health.status}</p>
-                <p><strong>Machine:</strong> {health.machine_id}</p>
-              </div>
-            </div>
-            <div className="status-card">
-              <div className={`status-indicator ${dockerAvailable ? "online" : "offline"}`} />
-              <div>
-                <p><strong>Docker:</strong> {dockerAvailable ? "Available" : "Not available"}</p>
-              </div>
-            </div>
-          </div>
+          <>
+            <span className="status-item"><span className="status-dot online" />{health.machine_id}</span>
+            <span className="status-item"><span className={`status-dot ${dockerAvailable ? "online" : "offline"}`} />docker</span>
+          </>
         ) : (
-          <div className="status-card">
-            <div className="status-indicator offline" />
-            <p>Server offline</p>
-          </div>
+          <span className="status-item"><span className="status-dot offline" />offline</span>
         )}
-      </section>
+      </div>
 
       <section className="services-section">
         <div className="section-header">
@@ -857,6 +850,7 @@ def hello(name: str) -> str:
         </p>
       </section>
       {isAdmin && <ChatDrawer onScriptsChanged={refresh} />}
+      <Toasts toasts={toasts} dismiss={dismiss} />
     </div>
   );
 }

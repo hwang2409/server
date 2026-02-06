@@ -23,5 +23,17 @@ data/
 .DS_Store
 Thumbs.db
 
+# Scripts (user-created at runtime)
+scripts/
+
+# Secrets / certs
+*.pem
+*.key
+*.crt
+secrets/
+
+# Node
+node_modules/
+
 # Local config overrides
 config.local.yaml

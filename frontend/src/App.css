@@ -124,7 +124,6 @@ section {
 }
 
 /* --- Glass card mixin --- */
-.status-card,
 .service-card,
 .model-card,
 .script-card,
@@ -137,52 +136,38 @@ section {
   transition: all 0.25s ease;
 }
 
-/* Status Section */
-.status-row {
+/* Status bar — fixed bottom-left */
+.status-bar {
+  position: fixed;
+  bottom: 0.75rem;
+  left: 0.75rem;
   display: flex;
-  gap: 1rem;
-  flex-wrap: wrap;
+  gap: 0.75rem;
+  z-index: 100;
 }
 
-.status-section .status-card {
-  display: flex;
+.status-item {
+  display: inline-flex;
   align-items: center;
-  gap: 1rem;
-  padding: 1rem 1.25rem;
-  border-radius: 10px;
+  gap: 0.3rem;
+  font-size: 0.55rem;
+  color: #303038;
+  letter-spacing: 0.04em;
 }
 
-.status-section .status-card:hover {
-  background: rgba(255, 255, 255, 0.04);
-  border-color: rgba(255, 255, 255, 0.1);
-}
-
-.status-indicator {
-  width: 8px;
-  height: 8px;
+.status-dot {
+  width: 4px;
+  height: 4px;
   border-radius: 50%;
   flex-shrink: 0;
 }
 
-.status-indicator.online {
-  background: #50d080;
-  box-shadow: 0 0 12px rgba(80, 208, 128, 0.4);
+.status-dot.online {
+  background: #305030;
 }
 
-.status-indicator.offline {
-  background: #d05050;
-  box-shadow: 0 0 12px rgba(208, 80, 80, 0.4);
-}
-
-.status-card p {
-  margin: 0.2rem 0;
-  font-size: 0.8rem;
-  color: #808090;
-}
-
-.status-card p strong {
-  color: #a0a0b0;
-  font-weight: 500;
+.status-dot.offline {
+  background: #503030;
 }
 
 .empty-state {
