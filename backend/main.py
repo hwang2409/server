@@ -12,6 +12,10 @@ from backend.apps.auth.router import router as auth_router
 from backend.apps.auth.auth import init_admin_user
 from backend.apps.apikeys.router import router as apikeys_router
 from backend.apps.chat.router import router as chat_router
+from backend.apps.tasks.router import router as tasks_router
+from backend.apps.tasks.scheduler import task_scheduler
+from backend.apps.events.router import router as events_router
+from backend.apps.events.event_log import event_log
 
 
 @asynccontextmanager
@@ -20,8 +24,12 @@ async def lifespan(app: FastAPI):
     print(f"Starting server on {settings.host}:{settings.port}")
     print(f"Machine ID: {settings.machine_id}")
     init_admin_user()
+    await task_scheduler.start()
+    event_log.log("server", "info", f"Server started ({settings.machine_id})")
     yield
     # Shutdown
+    event_log.log("server", "info", "Server shutting down")
+    await task_scheduler.stop()
     print("Shutting down server")
 
 
@@ -48,6 +56,8 @@ app.include_router(models_router, prefix="/api/models", tags=["models"])
 app.include_router(inference_router, prefix="/api/inference", tags=["inference"])
 app.include_router(embeddings_router, prefix="/api/embeddings", tags=["embeddings"])
 app.include_router(chat_router, prefix="/api/chat", tags=["chat"])
+app.include_router(tasks_router, prefix="/api/tasks", tags=["tasks"])
+app.include_router(events_router, prefix="/api/events", tags=["events"])
 
 
 @app.get("/health")

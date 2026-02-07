@@ -102,13 +102,17 @@ class DockerManager:
         service_registry.update_status(service.name, ServiceStatus.STARTING)
         code, stdout, stderr = await self._run_docker(*args)
 
+        from backend.apps.events.event_log import event_log
+
         if code == 0:
             container_id = stdout.strip()[:12]
             service_registry.set_container_id(service.name, container_id)
             service_registry.update_status(service.name, ServiceStatus.RUNNING)
+            event_log.log("service", "success", f"Service '{service.name}' started", detail={"service": service.name, "action": "start"})
             return True
         else:
             service_registry.update_status(service.name, ServiceStatus.ERROR, stderr)
+            event_log.log("service", "error", f"Service '{service.name}' failed to start", detail={"service": service.name, "action": "start", "error": stderr.strip()})
             return False
 
     async def stop_service(self, service: Service) -> bool:
@@ -121,11 +125,15 @@ class DockerManager:
         service_registry.update_status(service.name, ServiceStatus.STOPPING)
         code, _, stderr = await self._run_docker("stop", container_name)
 
+        from backend.apps.events.event_log import event_log
+
         if code == 0:
             service_registry.update_status(service.name, ServiceStatus.STOPPED)
+            event_log.log("service", "success", f"Service '{service.name}' stopped", detail={"service": service.name, "action": "stop"})
             return True
         else:
             service_registry.update_status(service.name, ServiceStatus.ERROR, stderr)
+            event_log.log("service", "error", f"Service '{service.name}' failed to stop", detail={"service": service.name, "action": "stop", "error": stderr.strip()})
             return False
 
     async def remove_service(self, service: Service) -> bool:

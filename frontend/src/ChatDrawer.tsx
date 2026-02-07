@@ -9,6 +9,7 @@ const STORAGE_KEY = "chatMessages";
 const MUTATING_TOOLS = new Set([
   "create_script", "edit_script", "delete_script",
   "start_service", "stop_service", "restart_service",
+  "create_scheduled_task", "toggle_scheduled_task", "delete_scheduled_task",
 ]);
 
 interface Message {

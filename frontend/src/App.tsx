@@ -29,6 +29,17 @@ import {
   type APIKeyInfo,
   fetchAPIKeys,
   updateAPIKeys,
+  type ScheduledTask,
+  type TaskRunRecord,
+  fetchTasks,
+  createTask,
+  updateTask,
+  deleteTask,
+  runTaskNow,
+  fetchTaskHistory,
+  type EventInfo,
+  fetchEvents,
+  clearEvents,
 } from "./api";
 import { ChatDrawer } from "./ChatDrawer";
 import { useToast, Toasts } from "./Toast";
@@ -76,22 +87,44 @@ function App() {
   // Form state for creating script
   const [newScript, setNewScript] = useState({ name: "", content: "" });
 
+  // Tasks state
+  const [tasks, setTasks] = useState<ScheduledTask[]>([]);
+  const [showCreateTask, setShowCreateTask] = useState(false);
+  const [expandedTasks, setExpandedTasks] = useState<Set<string>>(new Set());
+  const [taskHistory, setTaskHistory] = useState<Record<string, TaskRunRecord[]>>({});
+  const [newTask, setNewTask] = useState({
+    name: "",
+    cron: "",
+    script_name: "",
+    endpoint_path: "",
+  });
+
+  // Events state
+  const [events, setEvents] = useState<EventInfo[]>([]);
+  const [eventsTotal, setEventsTotal] = useState(0);
+  const [eventFilter, setEventFilter] = useState<string | undefined>(undefined);
+
   const isAdmin = user?.role === "admin";
 
   const refresh = async () => {
     try {
-      const [healthData, modelsData, servicesData, dockerData, scriptsData] = await Promise.all([
+      const [healthData, modelsData, servicesData, dockerData, scriptsData, tasksData, eventsData] = await Promise.all([
         fetchHealth(),
         fetchModels(),
         fetchServices(),
         fetchDockerStatus(),
         fetchScripts(),
+        fetchTasks(),
+        fetchEvents(eventFilter),
       ]);
       setHealth(healthData);
       setModels(modelsData);
       setServices(servicesData);
       setDockerAvailable(dockerData.docker_available);
       setScripts(scriptsData);
+      setTasks(tasksData);
+      setEvents(eventsData.events);
+      setEventsTotal(eventsData.total);
     } catch {
       // silent — avoid spamming toasts on polling failures
     } finally {
@@ -121,6 +154,24 @@ function App() {
     const interval = setInterval(refresh, 5000);
     return () => clearInterval(interval);
   }, []);
+
+  useEffect(() => {
+    fetchEvents(eventFilter).then((data) => {
+      setEvents(data.events);
+      setEventsTotal(data.total);
+    }).catch(() => {});
+  }, [eventFilter]);
+
+  const handleClearEvents = async () => {
+    try {
+      await clearEvents();
+      toast("Events cleared", "success");
+      setEvents([]);
+      setEventsTotal(0);
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "Failed to clear events", "error");
+    }
+  };
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -311,6 +362,69 @@ function App() {
     } catch (e) {
       toast(e instanceof Error ? e.message : "Failed to clear API key", "error");
     }
+  };
+
+  // Task handlers
+  const handleCreateTask = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await createTask(newTask);
+      setShowCreateTask(false);
+      setNewTask({ name: "", cron: "", script_name: "", endpoint_path: "" });
+      toast("Task created", "success");
+      refresh();
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "Failed to create task", "error");
+    }
+  };
+
+  const handleToggleTask = async (id: string, enabled: boolean) => {
+    try {
+      await updateTask(id, { enabled });
+      toast(`Task ${enabled ? "enabled" : "disabled"}`, "success");
+      refresh();
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "Failed to update task", "error");
+    }
+  };
+
+  const handleDeleteTask = async (id: string) => {
+    if (!confirm("Delete this scheduled task?")) return;
+    try {
+      await deleteTask(id);
+      toast("Task deleted", "success");
+      refresh();
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "Failed to delete task", "error");
+    }
+  };
+
+  const handleRunTask = async (id: string) => {
+    try {
+      const result = await runTaskNow(id);
+      toast(result.status === "success" ? "Task ran successfully" : `Task failed: ${result.error}`, result.status === "success" ? "success" : "error");
+      refresh();
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "Failed to run task", "error");
+    }
+  };
+
+  const toggleTask = async (id: string) => {
+    setExpandedTasks((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+        fetchTaskHistory(id).then((h) => setTaskHistory((prev) => ({ ...prev, [id]: h }))).catch(() => {});
+      }
+      return next;
+    });
+  };
+
+  const getEndpointsForScript = (scriptName: string) => {
+    const script = scripts.find((s) => s.name === scriptName);
+    return script?.endpoints || [];
   };
 
   const toggleScript = (name: string) => {
@@ -579,6 +693,56 @@ def hello(name: str) -> str:
         </div>
       )}
 
+      {/* Create Task Modal */}
+      {showCreateTask && (
+        <div className="modal-overlay" onClick={() => setShowCreateTask(false)}>
+          <div className="modal wide" onClick={(e) => e.stopPropagation()}>
+            <h3>Create Scheduled Task</h3>
+            <form onSubmit={handleCreateTask}>
+              <input
+                type="text"
+                placeholder="Task name (e.g., Hourly stats refresh)"
+                value={newTask.name}
+                onChange={(e) => setNewTask({ ...newTask, name: e.target.value })}
+                required
+              />
+              <input
+                type="text"
+                placeholder="Cron expression (e.g., */5 * * * *)"
+                value={newTask.cron}
+                onChange={(e) => setNewTask({ ...newTask, cron: e.target.value })}
+                required
+              />
+              <select
+                value={newTask.script_name}
+                onChange={(e) => setNewTask({ ...newTask, script_name: e.target.value, endpoint_path: "" })}
+                required
+              >
+                <option value="">Select script...</option>
+                {scripts.filter((s) => !s.error && s.endpoints.length > 0).map((s) => (
+                  <option key={s.name} value={s.name}>{s.name}</option>
+                ))}
+              </select>
+              <select
+                value={newTask.endpoint_path}
+                onChange={(e) => setNewTask({ ...newTask, endpoint_path: e.target.value })}
+                required
+                disabled={!newTask.script_name}
+              >
+                <option value="">Select endpoint...</option>
+                {getEndpointsForScript(newTask.script_name).map((ep) => (
+                  <option key={ep.path} value={ep.path}>{ep.path} — {ep.description}</option>
+                ))}
+              </select>
+              <div className="modal-actions">
+                <button type="button" onClick={() => setShowCreateTask(false)}>Cancel</button>
+                <button type="submit" className="primary">Create</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {/* Edit API Keys Modal */}
       {showAPIKeys && (
         <div className="modal-overlay" onClick={() => setShowAPIKeys(false)}>
@@ -777,6 +941,129 @@ def hello(name: str) -> str:
               </div>
             ))}
           </div>
+        )}
+      </section>
+
+      {isAdmin && (
+        <section className="tasks-section">
+          <div className="section-header">
+            <h2>Scheduled Tasks</h2>
+            <button onClick={() => setShowCreateTask(true)} className="add-btn">
+              + Add Task
+            </button>
+          </div>
+          {tasks.length === 0 ? (
+            <p className="empty-state">No scheduled tasks. Create one to automate script endpoints.</p>
+          ) : (
+            <div className="tasks-list">
+              {tasks.map((task) => (
+                <div key={task.id} className={`task-card ${!task.enabled ? "disabled" : ""}`}>
+                  <div className="task-header" onClick={() => toggleTask(task.id)}>
+                    <div className="task-info">
+                      <span className="task-name">{task.name}</span>
+                      <span className="task-target">{task.script_name}{task.endpoint_path}</span>
+                    </div>
+                    <div className="task-meta">
+                      <span className="task-cron">{task.cron}</span>
+                      <button
+                        className={`task-enabled ${task.enabled ? "on" : "off"}`}
+                        onClick={(e) => { e.stopPropagation(); handleToggleTask(task.id, !task.enabled); }}
+                      >
+                        {task.enabled ? "ON" : "OFF"}
+                      </button>
+                      <button
+                        className="run-btn"
+                        onClick={(e) => { e.stopPropagation(); handleRunTask(task.id); }}
+                      >
+                        Run
+                      </button>
+                      <button
+                        className="delete-btn"
+                        onClick={(e) => { e.stopPropagation(); handleDeleteTask(task.id); }}
+                      >
+                        Delete
+                      </button>
+                      <span className={`expand-icon ${expandedTasks.has(task.id) ? "expanded" : ""}`}>
+                        ▶
+                      </span>
+                    </div>
+                  </div>
+                  {task.last_error && <p className="task-error">{task.last_error}</p>}
+                  {expandedTasks.has(task.id) && (
+                    <div className="task-details">
+                      <div className="task-times">
+                        {task.next_run && <span className="task-time">Next: {new Date(task.next_run).toLocaleString()}</span>}
+                        {task.last_run && (
+                          <span className="task-time">
+                            Last: {new Date(task.last_run).toLocaleString()}
+                            {task.last_status && (
+                              <span className={`task-last-status ${task.last_status}`}>{task.last_status}</span>
+                            )}
+                          </span>
+                        )}
+                      </div>
+                      {taskHistory[task.id] && taskHistory[task.id].length > 0 && (
+                        <div className="task-history">
+                          <span className="task-history-title">History</span>
+                          {taskHistory[task.id].map((run, i) => (
+                            <div key={i} className={`history-item ${run.status}`}>
+                              <span className="history-time">{new Date(run.started_at).toLocaleString()}</span>
+                              <span className={`history-status ${run.status}`}>{run.status}</span>
+                              {run.error && <span className="history-error">{run.error}</span>}
+                              {run.result && <span className="history-result">{run.result}</span>}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      <section className="events-section">
+        <div className="section-header">
+          <h2>Event Log</h2>
+          <div className="section-actions">
+            {isAdmin && (
+              <button onClick={handleClearEvents} className="delete-btn">Clear</button>
+            )}
+          </div>
+        </div>
+        <div className="event-filters">
+          {[undefined, "script", "task", "service", "server", "auth"].map((t) => (
+            <button
+              key={t ?? "all"}
+              className={`event-filter-btn ${eventFilter === t ? "active" : ""}`}
+              onClick={() => setEventFilter(t)}
+            >
+              {t ?? "All"}
+            </button>
+          ))}
+        </div>
+        {events.length === 0 ? (
+          <p className="empty-state">No events recorded yet.</p>
+        ) : (
+          <>
+            <div className="events-list">
+              {events.map((evt) => (
+                <div key={evt.id} className={`event-item level-${evt.level}`}>
+                  <span className={`event-type-badge type-${evt.type}`}>{evt.type}</span>
+                  <span className="event-time">{new Date(evt.timestamp).toLocaleString()}</span>
+                  <span className="event-summary">{evt.summary}</span>
+                  {evt.duration_ms != null && (
+                    <span className="event-duration">{evt.duration_ms}ms</span>
+                  )}
+                </div>
+              ))}
+            </div>
+            {events.length < eventsTotal && (
+              <div className="events-footer">Showing {events.length} of {eventsTotal} events</div>
+            )}
+          </>
         )}
       </section>
 

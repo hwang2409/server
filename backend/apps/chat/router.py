@@ -1,6 +1,7 @@
 import os
 import re
 import json
+import time
 from pathlib import Path
 
 from fastapi import APIRouter, Depends
@@ -11,6 +12,7 @@ from backend.apps.auth.auth import require_admin
 from backend.apps.scripts.router import script_loader, SCRIPTS_DIR
 from backend.apps.services.registry import service_registry, ServiceType
 from backend.apps.services.docker_manager import docker_manager
+from backend.apps.tasks.scheduler import task_scheduler
 
 router = APIRouter()
 
@@ -43,6 +45,17 @@ After creating or editing a script, use `call_endpoint` to test it and verify it
 ## Services
 
 Services are Docker containers managed by the server. You can list them, check their status, start, stop, restart them, and view their logs. You can also create and delete service definitions.
+
+## Scheduled Tasks
+
+You can create, list, toggle, and delete scheduled tasks that run script endpoints on a cron schedule.
+
+Common cron expressions:
+- `*/5 * * * *` — every 5 minutes
+- `0 * * * *` — every hour
+- `0 0 * * *` — daily at midnight
+- `0 9 * * 1-5` — weekdays at 9 AM
+- `0 */6 * * *` — every 6 hours
 
 Use the available tools to fulfill user requests."""
 
@@ -211,6 +224,81 @@ TOOLS = [
             "required": ["name"],
         },
     },
+    {
+        "name": "list_scheduled_tasks",
+        "description": "List all scheduled tasks with their name, cron expression, target script/endpoint, enabled status, and last/next run times.",
+        "input_schema": {
+            "type": "object",
+            "properties": {},
+            "required": [],
+        },
+    },
+    {
+        "name": "create_scheduled_task",
+        "description": "Create a new scheduled task that runs a script endpoint on a cron schedule.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "type": "string",
+                    "description": "A descriptive name for the task",
+                },
+                "cron": {
+                    "type": "string",
+                    "description": "Cron expression (e.g. '*/5 * * * *' for every 5 minutes)",
+                },
+                "script_name": {
+                    "type": "string",
+                    "description": "The script name (without .py extension)",
+                },
+                "endpoint_path": {
+                    "type": "string",
+                    "description": "The endpoint path (e.g. /stats)",
+                },
+                "params": {
+                    "type": "object",
+                    "description": "Parameters to pass to the endpoint",
+                },
+                "enabled": {
+                    "type": "boolean",
+                    "description": "Whether the task should be enabled (default true)",
+                },
+            },
+            "required": ["name", "cron", "script_name", "endpoint_path"],
+        },
+    },
+    {
+        "name": "toggle_scheduled_task",
+        "description": "Enable or disable a scheduled task.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "task_id": {
+                    "type": "string",
+                    "description": "The task ID",
+                },
+                "enabled": {
+                    "type": "boolean",
+                    "description": "Whether to enable or disable the task",
+                },
+            },
+            "required": ["task_id", "enabled"],
+        },
+    },
+    {
+        "name": "delete_scheduled_task",
+        "description": "Delete a scheduled task by ID.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "task_id": {
+                    "type": "string",
+                    "description": "The task ID",
+                },
+            },
+            "required": ["task_id"],
+        },
+    },
 ]
 
 
@@ -304,6 +392,8 @@ async def _execute_tool(name: str, input: dict) -> str:
             return json.dumps({"status": "deleted", "name": script_name})
 
         elif name == "call_endpoint":
+            from backend.apps.events.event_log import event_log
+
             script_name = input["script_name"]
             path = input["path"]
             params = input.get("params", {})
@@ -315,14 +405,37 @@ async def _execute_tool(name: str, input: dict) -> str:
             if not ep:
                 return json.dumps({"error": f"Endpoint '{path}' not found in script '{script_name}'"})
 
+            t0 = time.time()
             try:
                 result = ep.handler(**params)
                 if hasattr(result, "__await__"):
                     result = await result
+                duration_ms = int((time.time() - t0) * 1000)
+                result_str = str(result)[:200] if result is not None else None
+                event_log.log(
+                    "script", "success",
+                    f"{script_name}{path} executed (chat)",
+                    detail={"script": script_name, "endpoint": path, "params": params, "result": result_str, "source": "chat"},
+                    duration_ms=duration_ms,
+                )
                 return json.dumps({"result": result}, default=str)
             except TypeError as e:
+                duration_ms = int((time.time() - t0) * 1000)
+                event_log.log(
+                    "script", "error",
+                    f"{script_name}{path} failed (chat): {e}",
+                    detail={"script": script_name, "endpoint": path, "params": params, "error": str(e), "source": "chat"},
+                    duration_ms=duration_ms,
+                )
                 return json.dumps({"error": f"Invalid parameters: {e}", "expected": ep.parameters})
             except Exception as e:
+                duration_ms = int((time.time() - t0) * 1000)
+                event_log.log(
+                    "script", "error",
+                    f"{script_name}{path} failed (chat): {e}",
+                    detail={"script": script_name, "endpoint": path, "params": params, "error": str(e), "source": "chat"},
+                    duration_ms=duration_ms,
+                )
                 return json.dumps({"error": f"Execution error: {e}"})
 
         elif name == "list_services":
@@ -392,6 +505,38 @@ async def _execute_tool(name: str, input: dict) -> str:
                 return json.dumps({"error": f"Service '{svc_name}' not found"})
             logs = await docker_manager.get_logs(service, lines)
             return json.dumps({"name": svc_name, "logs": logs})
+
+        elif name == "list_scheduled_tasks":
+            tasks = task_scheduler.list_tasks()
+            return json.dumps(tasks, indent=2, default=str)
+
+        elif name == "create_scheduled_task":
+            try:
+                task = task_scheduler.create_task(
+                    name=input["name"],
+                    cron=input["cron"],
+                    script_name=input["script_name"],
+                    endpoint_path=input["endpoint_path"],
+                    params=input.get("params"),
+                    enabled=input.get("enabled", True),
+                )
+                return json.dumps({"status": "created", "task": task}, default=str)
+            except (ValueError, KeyError) as e:
+                return json.dumps({"error": str(e)})
+
+        elif name == "toggle_scheduled_task":
+            try:
+                task = task_scheduler.update_task(input["task_id"], enabled=input["enabled"])
+                return json.dumps({"status": "updated", "task": task}, default=str)
+            except KeyError as e:
+                return json.dumps({"error": str(e)})
+
+        elif name == "delete_scheduled_task":
+            try:
+                task_scheduler.delete_task(input["task_id"])
+                return json.dumps({"status": "deleted", "task_id": input["task_id"]})
+            except KeyError as e:
+                return json.dumps({"error": str(e)})
 
         else:
             return json.dumps({"error": f"Unknown tool: {name}"})

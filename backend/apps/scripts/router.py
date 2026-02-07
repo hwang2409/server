@@ -3,6 +3,7 @@ from pydantic import BaseModel
 from pathlib import Path
 import traceback
 import re
+import time
 
 from backend.apps.scripts.loader import ScriptLoader, endpoint
 from backend.apps.auth.auth import require_admin
@@ -241,6 +242,9 @@ async def execute_endpoint(script_name: str, path: str, request: Request):
         body = {}
 
     # Call the handler
+    from backend.apps.events.event_log import event_log
+
+    t0 = time.time()
     try:
         result = ep.handler(**body)
 
@@ -248,14 +252,36 @@ async def execute_endpoint(script_name: str, path: str, request: Request):
         if hasattr(result, "__await__"):
             result = await result
 
+        duration_ms = int((time.time() - t0) * 1000)
+        result_str = str(result)[:200] if result is not None else None
+        event_log.log(
+            "script", "success",
+            f"{script_name}/{path} executed",
+            detail={"script": script_name, "endpoint": f"/{path}", "params": body, "result": result_str, "source": "http"},
+            duration_ms=duration_ms,
+        )
         return {"result": result}
     except TypeError as e:
+        duration_ms = int((time.time() - t0) * 1000)
+        event_log.log(
+            "script", "error",
+            f"{script_name}/{path} failed: {e}",
+            detail={"script": script_name, "endpoint": f"/{path}", "params": body, "error": str(e), "source": "http"},
+            duration_ms=duration_ms,
+        )
         # Parameter mismatch
         raise HTTPException(
             status_code=400,
             detail=f"Invalid parameters: {str(e)}. Expected: {ep.parameters}"
         )
     except Exception as e:
+        duration_ms = int((time.time() - t0) * 1000)
+        event_log.log(
+            "script", "error",
+            f"{script_name}/{path} failed: {e}",
+            detail={"script": script_name, "endpoint": f"/{path}", "params": body, "error": str(e), "source": "http"},
+            duration_ms=duration_ms,
+        )
         raise HTTPException(
             status_code=500,
             detail=f"Execution error: {str(e)}\n{traceback.format_exc()}"

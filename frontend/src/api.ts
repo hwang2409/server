@@ -320,6 +320,139 @@ export async function callScript(
   return data.result;
 }
 
+// Scheduled Tasks
+export interface ScheduledTask {
+  id: string;
+  name: string;
+  cron: string;
+  script_name: string;
+  endpoint_path: string;
+  params: Record<string, unknown>;
+  enabled: boolean;
+  created_at: string;
+  last_run: string | null;
+  next_run: string | null;
+  last_status: "success" | "error" | null;
+  last_error: string | null;
+}
+
+export interface TaskRunRecord {
+  started_at: string;
+  finished_at: string;
+  status: "success" | "error";
+  result: string | null;
+  error: string | null;
+}
+
+export async function fetchTasks(): Promise<ScheduledTask[]> {
+  const res = await fetch(`${API_BASE}/api/tasks/`);
+  if (!res.ok) throw new Error("Failed to fetch tasks");
+  return res.json();
+}
+
+export async function createTask(task: {
+  name: string;
+  cron: string;
+  script_name: string;
+  endpoint_path: string;
+  params?: Record<string, unknown>;
+  enabled?: boolean;
+}): Promise<ScheduledTask> {
+  const res = await fetch(`${API_BASE}/api/tasks/`, {
+    method: "POST",
+    headers: authHeaders(),
+    body: JSON.stringify(task),
+  });
+  if (!res.ok) {
+    const data = await res.json();
+    throw new Error(data.detail || "Failed to create task");
+  }
+  return res.json();
+}
+
+export async function updateTask(id: string, updates: Partial<ScheduledTask>): Promise<ScheduledTask> {
+  const res = await fetch(`${API_BASE}/api/tasks/${id}`, {
+    method: "PUT",
+    headers: authHeaders(),
+    body: JSON.stringify(updates),
+  });
+  if (!res.ok) {
+    const data = await res.json();
+    throw new Error(data.detail || "Failed to update task");
+  }
+  return res.json();
+}
+
+export async function deleteTask(id: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/tasks/${id}`, {
+    method: "DELETE",
+    headers: authHeaders(),
+  });
+  if (!res.ok) {
+    const data = await res.json();
+    throw new Error(data.detail || "Failed to delete task");
+  }
+}
+
+export async function runTaskNow(id: string): Promise<TaskRunRecord> {
+  const res = await fetch(`${API_BASE}/api/tasks/${id}/run`, {
+    method: "POST",
+    headers: authHeaders(),
+  });
+  if (!res.ok) {
+    const data = await res.json();
+    throw new Error(data.detail || "Failed to run task");
+  }
+  return res.json();
+}
+
+export async function fetchTaskHistory(id: string): Promise<TaskRunRecord[]> {
+  const res = await fetch(`${API_BASE}/api/tasks/${id}/history`);
+  if (!res.ok) throw new Error("Failed to fetch task history");
+  return res.json();
+}
+
+// Events
+export interface EventInfo {
+  id: string;
+  timestamp: string;
+  type: "script" | "task" | "service" | "server" | "auth";
+  level: "info" | "success" | "error" | "warning";
+  summary: string;
+  detail?: Record<string, unknown>;
+  duration_ms?: number;
+}
+
+export interface EventsResponse {
+  events: EventInfo[];
+  total: number;
+}
+
+export async function fetchEvents(
+  type?: string,
+  limit = 100,
+  offset = 0
+): Promise<EventsResponse> {
+  const params = new URLSearchParams();
+  if (type) params.set("type", type);
+  params.set("limit", String(limit));
+  params.set("offset", String(offset));
+  const res = await fetch(`${API_BASE}/api/events/?${params}`);
+  if (!res.ok) throw new Error("Failed to fetch events");
+  return res.json();
+}
+
+export async function clearEvents(): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/events/`, {
+    method: "DELETE",
+    headers: authHeaders(),
+  });
+  if (!res.ok) {
+    const data = await res.json();
+    throw new Error(data.detail || "Failed to clear events");
+  }
+}
+
 // API Keys
 export interface APIKeyInfo {
   id: string;
